@@ -17,15 +17,19 @@ dependencies = [
     "peft>=0.13",
     "accelerate>=0.34",
     "numpy>=1.24",
-    "gradio>=4.0",
-    "matplotlib",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "httpx>=0.27"]
+share = ["pyngrok>=7.0"]   # optional public tunnel for `python app.py --share`
 
 [tool.setuptools.packages.find]
 include = ["hypershock*"]
+
+[tool.setuptools.package-data]
+hypershock = ["web/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

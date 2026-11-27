@@ -80,13 +80,17 @@ def test_sandbox_timeout_and_reward_scoring(lab):
     assert raises_every_test["result"].tests_passed == 0 and raises_every_test["reward"] == 0.0
 
     # Vectorized but without the clamp: NaN on identical rows -> one hidden edge-case test fails,
-    # the rest pass -> partial credit 0.25 * passed / total (strictly below a correct solution).
+    # the rest pass -> partial credit 0.30 * passed / total (strictly below a correct solution).
     unsafe = FAST_L2.replace("np.maximum(sq, 0.0)", "sq")
     wrong = lab.evaluate(task, unsafe)
     r = wrong["result"]
     assert not r.passed and 0 < r.tests_passed < r.tests_total
-    assert wrong["reward"] == pytest.approx(0.25 * r.tests_passed / r.tests_total)
-    assert 0.0 < wrong["reward"] < 0.25
+    assert wrong["reward"] == pytest.approx(0.30 * r.tests_passed / r.tests_total)
+    assert 0.0 < wrong["reward"] < 0.30
+    # Per-test results name the input that broke it (identical rows in X and Y).
+    assert len(r.test_results) == r.tests_total
+    failing = [t for t in r.test_results if not t["ok"]]
+    assert failing and "ndarray(6, 5)" in failing[0]["input"] and failing[0]["error"]
 
     fast = lab.evaluate(task, FAST_L2)
     assert fast["result"].passed, fast["result"]
@@ -198,6 +202,10 @@ def test_grpo_step_kl_reference_and_specialist_pack(lab, tmp_path, monkeypatch):
     with open(trainer.trajectories_path) as f:
         n_traj = sum(1 for _ in f)
     assert n_traj == 1 + 4 + 1   # baseline eval + G rollouts + final eval
+    with open(trainer.traces_path) as f:
+        traces = json.load(f)["steps"]
+    assert len(traces) == 1 and len(traces[0]["candidates"]) == 4
+    assert {"code", "reward", "test_results", "median_ms", "speedup"} <= set(traces[0]["candidates"][0])
 
     # A random tiny model can't write passing code, so add one real verified lab trajectory.
     ev = lab.evaluate(task, FAST_L2)
@@ -217,6 +225,7 @@ def test_grpo_step_kl_reference_and_specialist_pack(lab, tmp_path, monkeypatch):
     assert "### `pairwise_l2`" in text and "np.maximum(sq, 0.0)" in text
     assert "BLAS call" in text            # matmul idiom rule derived from the verified solution
     assert "no code block" in text        # random-model completions classified as failures
+    assert "## Edge-case rules discovered offline" in text
 
     # Bundle: adapter + playbook + metrics + runnable inference script.
     import zipfile
@@ -226,18 +235,18 @@ def test_grpo_step_kl_reference_and_specialist_pack(lab, tmp_path, monkeypatch):
     zip_path = build_hypershock_pack(str(tmp_path))
     with zipfile.ZipFile(zip_path) as zf:
         names = set(zf.namelist())
-        script = zf.read("test_specialist.py").decode()
-    assert {"SPECIALIST_CLAUDE.md", "training_metrics.json", "test_specialist.py"} <= names
+        script = zf.read("run_specialist_inference.py").decode()
+    assert {"SPECIALIST_CLAUDE.md", "training_metrics.json", "run_specialist_inference.py"} <= names
     assert any(n.startswith("specialist_lora/") and n.endswith("adapter_config.json") for n in names)
-    compile(script, "test_specialist.py", "exec")
+    compile(script, "run_specialist_inference.py", "exec")
 
 
 def test_domains_partition_curriculum():
     from hypershock.curriculum import DOMAINS, tasks_for_domain
 
-    num_tr, num_ev = tasks_for_domain(DOMAINS["NumPy & Algorithm Vectorization"])
-    alg_tr, alg_ev = tasks_for_domain(DOMAINS["Data Structures & Graph Algorithms"])
-    all_tr, all_ev = tasks_for_domain(DOMAINS["All Domains Combined"])
+    num_tr, num_ev = tasks_for_domain(DOMAINS["NumPy & Tensor Vectorization"])
+    alg_tr, alg_ev = tasks_for_domain(DOMAINS["Graph & Dynamic Programming"])
+    all_tr, all_ev = tasks_for_domain(DOMAINS["Full Systems Curriculum"])
     assert len(num_tr) + len(alg_tr) == len(all_tr) == 15
     assert len(num_ev) + len(alg_ev) == len(all_ev) == 5
     assert num_ev and alg_ev and not {t.name for t in num_tr} & {t.name for t in alg_tr}
@@ -249,3 +258,8 @@ def test_cosine_schedule():
     f = cosine_lr_lambda(10, 0.1)
     assert f(0) == pytest.approx(1.0) and f(10) == pytest.approx(0.1) and f(5) == pytest.approx(0.55)
     assert all(f(i) >= f(i + 1) for i in range(10))
+
+    # Linear warmup over 4 updates, then cosine from the peak down to the floor.
+    w = cosine_lr_lambda(20, 0.1, warmup_updates=4)
+    assert [round(w(i), 3) for i in range(5)] == [0.2, 0.4, 0.6, 0.8, 1.0]
+    assert w(20) == pytest.approx(0.1) and all(w(i) >= w(i + 1) for i in range(4, 20))

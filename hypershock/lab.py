@@ -72,6 +72,19 @@ _expected = [_reference(*copy.deepcopy(args)) for args in _tests]
 
 _perf = time.perf_counter
 _deepcopy = copy.deepcopy
+
+def _sig_one(x):
+    if isinstance(x, np.ndarray):
+        return "ndarray%s %s" % (tuple(x.shape), x.dtype)
+    if isinstance(x, (list, tuple)):
+        return "%s[len=%d]" % (type(x).__name__, len(x))
+    r = repr(x)
+    return r if len(r) <= 24 else r[:21] + "..."
+
+def _sig(args):
+    return ", ".join(_sig_one(a) for a in args)
+
+_signatures = [_sig(args) for args in _tests]
 _asarray, _allclose, _array_equal = np.asarray, np.allclose, np.array_equal
 _issubdtype, _number, _integer, _bool = np.issubdtype, np.number, np.integer, np.bool_
 _rtol, _atol = payload["rtol"], payload["atol"]
@@ -169,7 +182,7 @@ os.open = _guarded_os_open
 # ---------------------------------------------------------------- run candidate
 result = {
     "syntax_ok": False, "error": None, "tests_passed": 0, "tests_total": len(_tests),
-    "timings_ms": None, "passed": False,
+    "timings_ms": None, "passed": False, "test_results": [],
 }
 
 def _finish():
@@ -201,17 +214,22 @@ try:
 
     # Run every test (no early exit) so partially-correct code earns partial credit.
     for i, (args, exp) in enumerate(zip(_tests, _expected)):
+        entry = {"input": _signatures[i], "ok": False, "error": None}
+        result["test_results"].append(entry)
         try:
             got = fn(*_deepcopy(args))
         except BaseException as err:
             if isinstance(err, (KeyboardInterrupt, SystemExit)):
                 raise
-            result["error"] = result["error"] or "test %d raised %s" % (i, _describe(err))
+            entry["error"] = "raised " + _describe(err)
+            result["error"] = result["error"] or "test %d %s" % (i, entry["error"])
             continue
         ok, msg = _equal(got, exp)
         if not ok:
+            entry["error"] = msg
             result["error"] = result["error"] or "test %d failed: %s" % (i, msg)
             continue
+        entry["ok"] = True
         result["tests_passed"] += 1
 
     if result["tests_passed"] == len(_tests) and not _VIOLATIONS:
@@ -250,22 +268,23 @@ class LabResult:
     min_ms: Optional[float] = None
     peak_ms: Optional[float] = None  # slowest timed run
     wall_time_s: float = 0.0
+    test_results: List[dict] = field(default_factory=list)  # per hidden test: {input, ok, error}
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
-PARTIAL_CREDIT_WEIGHT = 0.25
+PARTIAL_CREDIT_WEIGHT = 0.30
 
 
 def compute_reward(result: LabResult, baseline_ms: Optional[float]) -> float:
     """Shaped, verifiable reward.
 
     0.0                                    syntax error, crash before any test, timeout, security violation
-    0.25 * passed/total                    some (not all) hidden tests pass
+    0.30 * passed/total                    some (not all) hidden tests pass
     1.0 + min(2, log2(baseline/candidate)) all hidden tests pass
 
-    The 0.25 cap keeps "almost right" strictly below "right but slow" (1.0), so partial
+    The 0.30 cap keeps "almost right" strictly below "right but slow" (1.0), so partial
     credit gives GRPO a gradient toward correctness without rewarding edge-case bugs.
     A test that raises counts as a failed test, not a crash.
     """
@@ -391,6 +410,7 @@ class OfflineLabSandbox:
         out.violations = list(data.get("violations") or [])
         out.tests_passed = int(data.get("tests_passed", 0))
         out.tests_total = int(data.get("tests_total", 0))
+        out.test_results = list(data.get("test_results") or [])
         out.error = data.get("error")
         out.passed = bool(data.get("passed")) and proc.returncode == 0 and not out.security_violation
         times = data.get("timings_ms")
