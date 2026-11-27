@@ -12,6 +12,7 @@ import json
 import os
 import re
 import statistics
+import zipfile
 from collections import Counter, defaultdict
 from datetime import date
 from typing import Dict, List, Optional
@@ -209,6 +210,11 @@ def export_claude_specialist_pack(
     else:
         w("_No before/after evaluation was recorded in the metrics file._")
         w("")
+    curve = metrics.get("evals") or []
+    if len(curve) > 2:
+        w("Held-out pass rate during training: " + " -> ".join(
+            f"step {e['step']}: {e['pass_rate']:.0%}" for e in curve))
+        w("")
     if steps:
         w(f"Training: {len(steps)} GRPO steps, {summary.get('optimizer_steps', '?')} optimizer updates, "
           f"{summary.get('skipped_groups', '?')} zero-variance groups skipped"
@@ -295,3 +301,29 @@ def export_claude_specialist_pack(
     with open(output_path, "w", encoding="utf-8") as f:
         f.write("\n".join(L).rstrip() + "\n")
     return output_path
+
+
+PACK_FILES = ("SPECIALIST_CLAUDE.md", "training_metrics.json", "test_specialist.py")
+
+
+def build_hypershock_pack(output_dir: str = "outputs", zip_name: str = "hypershock_pack.zip") -> str:
+    """Bundle specialist_lora/, SPECIALIST_CLAUDE.md, training_metrics.json and a runnable
+    test_specialist.py into <output_dir>/hypershock_pack.zip. Returns the zip path."""
+    from hypershock.specialist_script import TEST_SPECIALIST_SOURCE
+
+    with open(os.path.join(output_dir, "test_specialist.py"), "w", encoding="utf-8") as f:
+        f.write(TEST_SPECIALIST_SOURCE)
+    adapter_dir = os.path.join(output_dir, "specialist_lora")
+    missing = [p for p in PACK_FILES + ("specialist_lora",) if not os.path.exists(os.path.join(output_dir, p))]
+    if missing:
+        raise FileNotFoundError(f"cannot build pack, missing in {output_dir}: {missing}")
+
+    zip_path = os.path.join(output_dir, zip_name)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name in PACK_FILES:
+            zf.write(os.path.join(output_dir, name), arcname=name)
+        for root, _, files in os.walk(adapter_dir):
+            for fname in files:
+                full = os.path.join(root, fname)
+                zf.write(full, arcname=os.path.relpath(full, output_dir))
+    return zip_path

@@ -152,13 +152,43 @@ def build_tiny_qwen(vocab_size: int, seed: int = 0, dtype: torch.dtype = torch.f
     return Qwen2ForCausalLM(config).to(dtype)
 
 
-def load_tiny_specialist_model(device: str = "cpu", gradient_checkpointing: bool = True):
+def load_tiny_specialist_model(device: str = "cpu", gradient_checkpointing: bool = True, lora_r: int = 16):
     tokenizer = build_byte_tokenizer()
     model = build_tiny_qwen(len(tokenizer)).to(device)
     model.generation_config.pad_token_id = tokenizer.pad_token_id
     model.generation_config.eos_token_id = tokenizer.eos_token_id
-    model = prepare_model(model, gradient_checkpointing=gradient_checkpointing)
+    model = prepare_model(model, gradient_checkpointing=gradient_checkpointing,
+                          lora_r=lora_r, lora_alpha=2 * lora_r)
     return model, tokenizer
+
+
+def load_trained_specialist(adapter_dir: str, device: Optional[str] = None, local_files_only: bool = False):
+    """Reload a saved specialist: base model (Triton-patched) + the LoRA adapter in ``adapter_dir``.
+
+    Adapters trained on the tiny smoke-test model (no base name recorded) are re-attached to the
+    same deterministic tiny base (seed 0).
+    """
+    import json
+
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    with open(f"{adapter_dir}/adapter_config.json", "r", encoding="utf-8") as f:
+        base_name = json.load(f).get("base_model_name_or_path") or ""
+    tokenizer = AutoTokenizer.from_pretrained(adapter_dir)
+    if base_name:
+        dtype = torch.float16 if device == "cuda" else torch.float32
+        base = AutoModelForCausalLM.from_pretrained(
+            base_name, dtype=dtype, local_files_only=local_files_only, attn_implementation="sdpa"
+        ).to(device)
+    else:
+        base = build_tiny_qwen(len(tokenizer)).to(device)
+        base.generation_config.pad_token_id = tokenizer.pad_token_id
+        base.generation_config.eos_token_id = tokenizer.eos_token_id
+    patch_rmsnorm_modules(base)
+    model = PeftModel.from_pretrained(base, adapter_dir)
+    return model.eval(), tokenizer, base_name or "tiny-random-qwen2"
 
 
 # --------------------------------------------------------------------------- #
