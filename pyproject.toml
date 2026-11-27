@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hypershock"
+version = "0.0.1"
+description = "Offline AI specialization & fast fine-tuning with custom Triton kernels and LoRA"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "torch>=2.1",
+    # On Linux, triton ships with the CUDA build of torch.
+    # On Windows, install the community port instead: `pip install triton-windows`.
+    "triton>=2.1; platform_system == 'Linux'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+include = ["hypershock*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
