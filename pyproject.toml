@@ -17,6 +17,8 @@ dependencies = [
     "peft>=0.13",
     "accelerate>=0.34",
     "numpy>=1.24",
+    "gradio>=4.0",
+    "matplotlib",
 ]
 
 [project.optional-dependencies]

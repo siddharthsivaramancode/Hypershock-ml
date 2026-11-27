@@ -35,6 +35,7 @@ class Task:
     rtol: float = 1e-7
     atol: float = 1e-7
     baseline_ms: Optional[float] = None   # filled by OfflineLabSandbox.baseline_ms
+    domain: str = "numpy"                 # "numpy" | "algorithms" (set below)
 
     def prompt(self) -> str:
         return (
@@ -743,8 +744,28 @@ TASKS: List[Task] = [
        """),
 ]
 
+# Data-structure / graph tasks; everything else is NumPy vectorization.
+_ALGORITHM_TASKS = {"csr_matvec", "dijkstra", "lis_length", "two_sum_count", "run_length_encode",
+                    "csr_matmat", "bfs_hops"}
+for _task in TASKS:
+    _task.domain = "algorithms" if _task.name in _ALGORITHM_TASKS else "numpy"
+
 TRAIN_TASKS: List[Task] = [t for t in TASKS if t.split == "train"]
 EVAL_TASKS: List[Task] = [t for t in TASKS if t.split == "eval"]
+
+DOMAINS = {
+    "NumPy & Algorithm Vectorization": "numpy",
+    "Data Structures & Graph Algorithms": "algorithms",
+    "All Domains Combined": None,
+}
+
+
+def tasks_for_domain(domain: Optional[str]):
+    """(train_tasks, eval_tasks) for a domain key ("numpy" | "algorithms" | None = all)."""
+    if domain is None:
+        return list(TRAIN_TASKS), list(EVAL_TASKS)
+    return ([t for t in TRAIN_TASKS if t.domain == domain],
+            [t for t in EVAL_TASKS if t.domain == domain])
 
 
 def get_task(name: str) -> Task:

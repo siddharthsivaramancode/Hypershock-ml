@@ -73,11 +73,20 @@ def test_sandbox_timeout_and_reward_scoring(lab):
     syntax = lab.evaluate(task, "def pairwise_l2(X, Y)\n    return X\n")
     assert not syntax["result"].syntax_ok and syntax["reward"] == 0.0
 
-    # Vectorized but without the clamp: NaN on identical rows -> hidden edge-case test fails.
+    crash = lab.evaluate(task, "raise RuntimeError('boom')\n" + FAST_L2)
+    assert crash["result"].syntax_ok and crash["reward"] == 0.0
+
+    raises_every_test = lab.evaluate(task, "def pairwise_l2(X, Y):\n    raise ValueError('nope')\n")
+    assert raises_every_test["result"].tests_passed == 0 and raises_every_test["reward"] == 0.0
+
+    # Vectorized but without the clamp: NaN on identical rows -> one hidden edge-case test fails,
+    # the rest pass -> partial credit 0.25 * passed / total (strictly below a correct solution).
     unsafe = FAST_L2.replace("np.maximum(sq, 0.0)", "sq")
     wrong = lab.evaluate(task, unsafe)
-    assert not wrong["result"].passed and wrong["reward"] == 0.0
-    assert 0 < wrong["result"].tests_passed < wrong["result"].tests_total
+    r = wrong["result"]
+    assert not r.passed and 0 < r.tests_passed < r.tests_total
+    assert wrong["reward"] == pytest.approx(0.25 * r.tests_passed / r.tests_total)
+    assert 0.0 < wrong["reward"] < 0.25
 
     fast = lab.evaluate(task, FAST_L2)
     assert fast["result"].passed, fast["result"]
@@ -149,15 +158,22 @@ def test_grpo_step_kl_reference_and_specialist_pack(lab, tmp_path, monkeypatch):
     assert torch.allclose(lp_policy, lp_ref, atol=1e-6)
 
     # Identical rewards carry no learning signal -> skipped.
-    assert trainer.optimize_group(seqs, comp_mask, P, [1.0, 1.0, 1.0, 1.0]) is None
+    assert trainer.prepare_group(seqs, comp_mask, P, [1.0, 1.0, 1.0, 1.0]) is None
 
     lora_before = {n: p.detach().clone() for n, p in model.named_parameters() if p.requires_grad}
-    stats = trainer.optimize_group(seqs, comp_mask, P, [0.0, 1.0, 0.0, 3.0])
-    assert stats is not None and math.isfinite(stats["loss"])
-    assert stats["kl"] == pytest.approx(0.0, abs=1e-6)          # pi_theta == pi_ref before the update
-    assert abs(sum(stats["advantages"])) < 1e-5                  # group-normalized
-    grad_norm = trainer.optimizer_step()
-    assert grad_norm is not None and math.isfinite(grad_norm) and grad_norm > 0
+    group = trainer.prepare_group(seqs, comp_mask, P, [0.0, 0.25, 0.0, 3.0])   # incl. partial credit
+    assert group is not None and abs(group["advantages"].sum().item()) < 1e-5  # group-normalized
+    assert torch.allclose(group["old_logp"], group["ref_logp"], atol=1e-6)      # pi_old == pi_ref at init
+    update = trainer.ppo_update([group])
+    epochs = update["epochs"]
+    assert len(epochs) == cfg.num_ppo_epochs == 3
+    assert all(math.isfinite(e["loss"]) and e["grad_norm"] > 0 for e in epochs)
+    # Inner update 1: ratio == 1 and pi_theta == pi_ref, so no clipping and zero KL.
+    assert epochs[0]["kl"] == pytest.approx(0.0, abs=1e-6) and epochs[0]["clip_frac"] == 0.0
+    # Later inner updates see a policy that has moved away from pi_old / pi_ref.
+    assert epochs[-1]["kl"] > 0
+    # Cosine decay: the LR shrinks across updates.
+    assert epochs[0]["lr"] > epochs[1]["lr"] > epochs[2]["lr"] > 0
     changed = [n for n, p in model.named_parameters() if p.requires_grad and not torch.equal(p, lora_before[n])]
     assert changed, "optimizer step did not update any LoRA parameter"
 
@@ -201,3 +217,35 @@ def test_grpo_step_kl_reference_and_specialist_pack(lab, tmp_path, monkeypatch):
     assert "### `pairwise_l2`" in text and "np.maximum(sq, 0.0)" in text
     assert "BLAS call" in text            # matmul idiom rule derived from the verified solution
     assert "no code block" in text        # random-model completions classified as failures
+
+    # Bundle: adapter + playbook + metrics + runnable inference script.
+    import zipfile
+
+    from hypershock.export import build_hypershock_pack
+
+    zip_path = build_hypershock_pack(str(tmp_path))
+    with zipfile.ZipFile(zip_path) as zf:
+        names = set(zf.namelist())
+        script = zf.read("test_specialist.py").decode()
+    assert {"SPECIALIST_CLAUDE.md", "training_metrics.json", "test_specialist.py"} <= names
+    assert any(n.startswith("specialist_lora/") and n.endswith("adapter_config.json") for n in names)
+    compile(script, "test_specialist.py", "exec")
+
+
+def test_domains_partition_curriculum():
+    from hypershock.curriculum import DOMAINS, tasks_for_domain
+
+    num_tr, num_ev = tasks_for_domain(DOMAINS["NumPy & Algorithm Vectorization"])
+    alg_tr, alg_ev = tasks_for_domain(DOMAINS["Data Structures & Graph Algorithms"])
+    all_tr, all_ev = tasks_for_domain(DOMAINS["All Domains Combined"])
+    assert len(num_tr) + len(alg_tr) == len(all_tr) == 15
+    assert len(num_ev) + len(alg_ev) == len(all_ev) == 5
+    assert num_ev and alg_ev and not {t.name for t in num_tr} & {t.name for t in alg_tr}
+
+
+def test_cosine_schedule():
+    from hypershock.trainer import cosine_lr_lambda
+
+    f = cosine_lr_lambda(10, 0.1)
+    assert f(0) == pytest.approx(1.0) and f(10) == pytest.approx(0.1) and f(5) == pytest.approx(0.55)
+    assert all(f(i) >= f(i + 1) for i in range(10))

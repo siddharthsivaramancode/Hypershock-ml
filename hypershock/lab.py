@@ -199,18 +199,19 @@ try:
     if not callable(fn):
         raise NameError("candidate does not define a function named %r" % payload["entry_point"])
 
+    # Run every test (no early exit) so partially-correct code earns partial credit.
     for i, (args, exp) in enumerate(zip(_tests, _expected)):
         try:
             got = fn(*_deepcopy(args))
         except BaseException as err:
             if isinstance(err, (KeyboardInterrupt, SystemExit)):
                 raise
-            result["error"] = "test %d raised %s" % (i, _describe(err))
-            break
+            result["error"] = result["error"] or "test %d raised %s" % (i, _describe(err))
+            continue
         ok, msg = _equal(got, exp)
         if not ok:
-            result["error"] = "test %d failed: %s" % (i, msg)
-            break
+            result["error"] = result["error"] or "test %d failed: %s" % (i, msg)
+            continue
         result["tests_passed"] += 1
 
     if result["tests_passed"] == len(_tests) and not _VIOLATIONS:
@@ -254,12 +255,26 @@ class LabResult:
         return asdict(self)
 
 
+PARTIAL_CREDIT_WEIGHT = 0.25
+
+
 def compute_reward(result: LabResult, baseline_ms: Optional[float]) -> float:
-    """0.0 on any failure; 1.0 for passing all tests; + up to 2.0 for log2 speedup."""
-    if not result.passed or result.timed_out or result.security_violation or not result.syntax_ok:
+    """Shaped, verifiable reward.
+
+    0.0                                    syntax error, crash before any test, timeout, security violation
+    0.25 * passed/total                    some (not all) hidden tests pass
+    1.0 + min(2, log2(baseline/candidate)) all hidden tests pass
+
+    The 0.25 cap keeps "almost right" strictly below "right but slow" (1.0), so partial
+    credit gives GRPO a gradient toward correctness without rewarding edge-case bugs.
+    A test that raises counts as a failed test, not a crash.
+    """
+    if result.timed_out or result.security_violation or not result.syntax_ok:
         return 0.0
-    if result.tests_total == 0 or result.tests_passed != result.tests_total:
+    if result.tests_total == 0 or result.tests_passed == 0:
         return 0.0
+    if not result.passed or result.tests_passed != result.tests_total:
+        return PARTIAL_CREDIT_WEIGHT * result.tests_passed / result.tests_total
     reward = 1.0
     if baseline_ms is not None and result.median_ms is not None:
         candidate_ms = max(result.median_ms, 1e-6)
