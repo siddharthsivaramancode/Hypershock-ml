@@ -14,6 +14,8 @@ import torch
 import triton
 import triton.language as tl
 
+from hypershock.kernels.utils import use_triton
+
 
 # --------------------------------------------------------------------------- #
 # Forward kernel: one program instance (= one CTA / thread block) per row.
@@ -193,6 +195,18 @@ class RMSNormFunction(torch.autograd.Function):
         return dx.view(shape), dw, None
 
 
+def _torch_rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+    x32 = x.float()
+    rstd = torch.rsqrt(x32.pow(2).mean(dim=-1, keepdim=True) + eps)
+    return (x32 * rstd * weight.float()).to(x.dtype)
+
+
 def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
-    """Fused RMSNorm over the last dimension of ``x``."""
-    return RMSNormFunction.apply(x, weight, eps)
+    """Fused RMSNorm over the last dimension of ``x``.
+
+    Uses the Triton kernel on CUDA (or on CPU under TRITON_INTERPRET=1); otherwise
+    falls back to the numerically identical PyTorch recipe so CPU code paths work.
+    """
+    if use_triton(x):
+        return RMSNormFunction.apply(x, weight, eps)
+    return _torch_rms_norm(x, weight, eps)
