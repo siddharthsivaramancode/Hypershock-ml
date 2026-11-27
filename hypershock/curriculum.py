@@ -754,9 +754,9 @@ TRAIN_TASKS: List[Task] = [t for t in TASKS if t.split == "train"]
 EVAL_TASKS: List[Task] = [t for t in TASKS if t.split == "eval"]
 
 DOMAINS = {
-    "NumPy & Algorithm Vectorization": "numpy",
-    "Data Structures & Graph Algorithms": "algorithms",
-    "All Domains Combined": None,
+    "NumPy & Tensor Vectorization": "numpy",
+    "Graph & Dynamic Programming": "algorithms",
+    "Full Systems Curriculum": None,
 }
 
 

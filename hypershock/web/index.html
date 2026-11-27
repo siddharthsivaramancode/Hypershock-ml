@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hypershock Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        canvas: "#06080D", card: "#0D111A", raised: "#141A27",
+        line: "rgba(255,255,255,0.08)", ink: "#E6EAF2", muted: "#7D8597", faint: "#4B5263",
+        cyan: { DEFAULT: "#00F5D4", dim: "rgba(0,245,212,0.12)" },
+        emerald: { DEFAULT: "#10B981", dim: "rgba(16,185,129,0.14)" },
+        rose: { DEFAULT: "#F43F5E", dim: "rgba(244,63,94,0.14)" },
+        amber: { DEFAULT: "#F5B83D", dim: "rgba(245,184,61,0.14)" },
+      },
+      fontFamily: {
+        sans: ["Inter", "system-ui", "sans-serif"],
+        mono: ["'JetBrains Mono'", "ui-monospace", "monospace"],
+      },
+      borderRadius: { card: "14px", chip: "6px" },
+    },
+  },
+};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  html, body { background: #06080D; color: #E6EAF2; }
+  body { font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.5;
+         font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
+  .num { font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .card { background: #0D111A; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; min-width: 0; }
+  .card-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+  .card-note { font-size: 13px; color: #7D8597; }
+  :focus-visible { outline: 2px solid #00F5D4; outline-offset: 2px; border-radius: 6px; }
+  ::selection { background: rgba(0,245,212,0.25); }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #1f2635; border-radius: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* Choice cards and segmented controls */
+  .choice { border: 1px solid rgba(255,255,255,0.08); background: #0A0E16; border-radius: 10px;
+            transition: border-color .15s, background-color .15s; text-align: left; width: 100%; }
+  .choice:hover { border-color: rgba(255,255,255,0.18); }
+  .choice[aria-checked="true"] { border-color: #00F5D4; background: rgba(0,245,212,0.06); }
+  .choice[aria-checked="true"] .choice-dot { background: #00F5D4; box-shadow: 0 0 0 3px rgba(0,245,212,0.18); }
+  .choice-dot { width: 8px; height: 8px; border-radius: 99px; background: #2A3142; flex: none; }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: #0A0E16;
+         border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg button { border-radius: 7px; padding: 6px 0; font-size: 13px; color: #7D8597; transition: background-color .15s, color .15s; }
+  .seg button[aria-checked="true"] { background: #1A2232; color: #E6EAF2; }
+  .seg button:hover:not([aria-checked="true"]) { color: #E6EAF2; }
+  .nav-tab[aria-selected="true"] { background: #141A27; color: #E6EAF2; }
+
+  /* Toggle */
+  .toggle { width: 38px; height: 22px; border-radius: 99px; background: #232A3A; position: relative; flex: none; transition: background-color .2s; }
+  .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 99px;
+                   background: #E6EAF2; transition: transform .2s; }
+  .toggle[aria-checked="true"] { background: #10B981; }
+  .toggle[aria-checked="true"]::after { transform: translateX(16px); }
+
+  /* Pills */
+  .pill { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 6px;
+          border: 1px solid rgba(255,255,255,0.08); background: #0D111A; font-size: 11.5px; letter-spacing: .02em;
+          font-family: "JetBrains Mono", monospace; color: #AEB5C3; white-space: nowrap; }
+  .pill b { color: #E6EAF2; font-weight: 500; }
+  .led { width: 7px; height: 7px; border-radius: 99px; background: #4B5263; flex: none; }
+  .led.on { background: #10B981; box-shadow: 0 0 8px rgba(16,185,129,.7); }
+  .led.live { background: #00F5D4; box-shadow: 0 0 8px rgba(0,245,212,.8); animation: breathe 1.6s ease-in-out infinite; }
+  .led.warn { background: #F5B83D; }
+  @keyframes breathe { 50% { opacity: .35; } }
+
+  /* Test ladder: one square per hidden test. The single animated moment of the page. */
+  .ladder { display: flex; flex-wrap: wrap; gap: 4px; }
+  .rung { width: 14px; height: 14px; border-radius: 3px; background: #1A2030; }
+  .rung.ok { background: #10B981; }
+  .rung.bad { background: #F43F5E; }
+  .rung.fill { animation: rung-in .28s cubic-bezier(.2,.8,.2,1) both; }
+  /* Squares are always visible; the fill-in only pops their scale, so nothing depends on the animation running. */
+  @keyframes rung-in { from { transform: scale(.45); } 60% { transform: scale(1.15); } to { transform: scale(1); } }
+
+  .chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+  .chip-pass { background: rgba(16,185,129,.14); color: #34D399; }
+  .chip-part { background: rgba(245,184,61,.14); color: #F5B83D; }
+  .chip-fail { background: rgba(244,63,94,.14); color: #FB7185; }
+  .chip-muted { background: #161C29; color: #7D8597; }
+
+  pre.code { font-family: "JetBrains Mono", monospace; font-size: 12.5px; line-height: 1.6; color: #C9D1DF;
+             background: #080B12; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 12px 14px;
+             overflow: auto; tab-size: 4; }
+  pre.code .ln-unique { background: rgba(0,245,212,0.07); box-shadow: inset 2px 0 0 #00F5D4; display: block; margin: 0 -14px; padding: 0 14px; }
+  pre.code .ln { display: block; min-height: 1.6em; }
+
+  .btn-primary { background: #00F5D4; color: #04110F; font-weight: 600; border-radius: 10px; transition: filter .15s, transform .05s; }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-primary:active { transform: translateY(1px); }
+  .btn-primary:disabled { background: #1A2232; color: #4B5263; cursor: not-allowed; filter: none; }
+  .btn-ghost { border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; color: #E6EAF2; transition: border-color .15s, background-color .15s; }
+  .btn-ghost:hover { border-color: rgba(255,255,255,0.25); background: #141A27; }
+  .btn-ghost:disabled { color: #4B5263; border-color: rgba(255,255,255,0.06); cursor: not-allowed; background: none; }
+
+  .bar-track { height: 10px; border-radius: 99px; background: #161C29; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; transition: width .9s cubic-bezier(.2,.8,.2,1); }
+
+  textarea, select { background: #080B12; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; color: #E6EAF2; }
+
+  /* Markdown reader */
+  .md { font-size: 14.5px; line-height: 1.65; color: #C9D1DF; max-width: 76ch; }
+  .md h1 { font-size: 26px; font-weight: 700; color: #F4F6FA; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 14px; }
+  .md h2 { font-size: 18px; font-weight: 600; color: #F4F6FA; margin: 30px 0 10px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.08); }
+  .md h3 { font-size: 15px; font-weight: 600; color: #E6EAF2; margin: 22px 0 8px; }
+  .md p, .md ul, .md ol { margin: 0 0 12px; }
+  .md ol { list-style: decimal; padding-left: 22px; } .md ul { list-style: disc; padding-left: 22px; }
+  .md li { margin: 4px 0; }
+  .md blockquote { border-left: 2px solid #00F5D4; padding: 4px 0 4px 14px; color: #9AA3B2; margin: 0 0 14px; }
+  .md code { font-family: "JetBrains Mono", monospace; font-size: 12.5px; background: #141A27; padding: 1px 5px; border-radius: 4px; color: #D7FFF8; }
+  .md pre { background: #080B12; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 12px 14px; overflow: auto; margin: 0 0 14px; max-width: none; }
+  .md pre code { background: none; padding: 0; color: #C9D1DF; }
+  .md table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 0 0 14px; display: block; overflow-x: auto; }
+  .md th { text-align: left; color: #7D8597; font-weight: 500; border-bottom: 1px solid rgba(255,255,255,0.12); padding: 6px 10px 6px 0; }
+  .md td { border-bottom: 1px solid rgba(255,255,255,0.05); padding: 6px 10px 6px 0; vertical-align: top; }
+  .md em { color: #9AA3B2; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body class="min-h-full">
+
+<!-- Telemetry bar -->
+<header class="sticky top-0 z-20 border-b border-line bg-canvas/90 backdrop-blur">
+  <div class="mx-auto max-w-[1440px] px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div class="flex items-center gap-3 mr-auto">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="24" height="24" rx="7" fill="#0D111A" stroke="rgba(255,255,255,.12)"/>
+        <path d="M14.5 4.5 8 14h5l-1.5 7.5L18 12h-5l1.5-7.5Z" fill="#00F5D4"/>
+      </svg>
+      <div class="leading-tight">
+        <div class="font-semibold tracking-tight text-[16px]">Hypershock Lab</div>
+        <div class="text-[12px] text-muted" id="device-line">Connecting</div>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2" aria-live="polite">
+      <span class="pill" title="Candidate code runs in a subprocess with network, subprocesses, ctypes and file writes disabled">
+        <span class="led on"></span>SANDBOX: <b>AIR-GAPPED (OFFLINE)</b></span>
+      <span class="pill" id="pill-triton" title="Fused RMSNorm and cross-entropy kernels">
+        <span class="led" id="led-triton"></span>TRITON KERNELS: <b id="triton-text">CHECKING</b></span>
+      <span class="pill" id="pill-gpu">
+        <span class="led" id="led-gpu"></span>GPU: <b id="gpu-text">NONE</b>
+        <span class="hidden sm:block w-16 h-[5px] rounded-full bg-[#1A2030] overflow-hidden"><span id="gpu-bar" class="block h-full bg-cyan" style="width:0%"></span></span>
+      </span>
+      <span class="pill"><span class="led" id="led-status"></span>STATUS: <b id="status-text">IDLE</b></span>
+    </div>
+  </div>
+  <nav class="mx-auto max-w-[1440px] px-4 sm:px-6 pb-3" aria-label="Views">
+    <div class="inline-flex rounded-[10px] border border-line bg-card p-1 gap-1" role="tablist">
+      <button class="nav-tab px-3 sm:px-3.5 py-1.5 rounded-[7px] text-[13px] text-muted whitespace-nowrap" role="tab" aria-selected="true" data-view="mission">Mission control</button>
+      <button class="nav-tab px-3 sm:px-3.5 py-1.5 rounded-[7px] text-[13px] text-muted whitespace-nowrap" role="tab" aria-selected="false" data-view="arena">Specialist arena</button>
+      <button class="nav-tab px-3 sm:px-3.5 py-1.5 rounded-[7px] text-[13px] text-muted whitespace-nowrap" role="tab" aria-selected="false" data-view="bridge">Claude bridge</button>
+    </div>
+  </nav>
+</header>
+
+<main class="mx-auto max-w-[1440px] px-4 sm:px-6 py-6">
+
+<!-- ================================================================ Mission control -->
+<section id="view-mission" class="grid grid-cols-1 lg:grid-cols-12 gap-4" role="tabpanel">
+
+  <!-- Setup -->
+  <div class="card lg:col-span-4 lg:row-span-2 p-5 flex flex-col gap-5">
+    <div>
+      <h1 class="text-[22px] font-semibold tracking-tight leading-tight">Train an offline specialist</h1>
+      <p class="card-note mt-1">The model writes code, the sandbox verifies and times it, and GRPO learns from the results. Nothing leaves this machine.</p>
+    </div>
+
+    <fieldset>
+      <legend class="text-[13px] font-medium mb-2">Base model</legend>
+      <div class="flex flex-col gap-2" role="radiogroup" id="model-choices"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend class="text-[13px] font-medium mb-2">Specialization</legend>
+      <div class="flex flex-col gap-2" role="radiogroup" id="domain-choices"></div>
+    </fieldset>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3 gap-4">
+      <fieldset><legend class="text-[13px] font-medium mb-2">Steps</legend>
+        <div class="seg" role="radiogroup" data-name="steps">
+          <button role="radio" data-v="15" class="num">15</button><button role="radio" data-v="30" class="num">30</button><button role="radio" data-v="45" class="num" aria-checked="true">45</button>
+        </div></fieldset>
+      <fieldset><legend class="text-[13px] font-medium mb-2">Rollouts per task</legend>
+        <div class="seg" role="radiogroup" data-name="group_size">
+          <button role="radio" data-v="4" class="num" aria-checked="true">4</button><button role="radio" data-v="6" class="num">6</button>
+        </div></fieldset>
+      <fieldset><legend class="text-[13px] font-medium mb-2">LoRA rank</legend>
+        <div class="seg" role="radiogroup" data-name="lora_r">
+          <button role="radio" data-v="8" class="num">8</button><button role="radio" data-v="16" class="num" aria-checked="true">16</button><button role="radio" data-v="32" class="num">32</button>
+        </div></fieldset>
+    </div>
+
+    <button class="flex items-center gap-3 text-left" role="switch" aria-checked="true" id="pack-toggle">
+      <span class="toggle" id="pack-toggle-knob" aria-checked="true"></span>
+      <span><span class="text-[13px] font-medium block">Generate Claude specialist pack</span>
+        <span class="card-note">SPECIALIST_CLAUDE.md and hypershock_pack.zip when training ends</span></span>
+    </button>
+
+    <div class="mt-auto flex flex-col gap-2">
+      <button id="start-btn" class="btn-primary h-11 text-[15px]">Initialize Offline Lab</button>
+      <button id="stop-btn" class="btn-ghost h-10 text-[13px] hidden">Stop after this step</button>
+      <p id="start-msg" class="text-[13px] text-muted min-h-[20px]" role="status"></p>
+    </div>
+  </div>
+
+  <!-- Chart -->
+  <div class="card lg:col-span-8 p-5 flex flex-col">
+    <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+      <div>
+        <h2 class="card-title">Reward and speedup per step</h2>
+        <p class="card-note">Mean verified reward of the G rollouts, and the fastest correct rollout's speedup over the reference.</p>
+      </div>
+      <div class="flex items-center gap-4 text-[12px] text-muted">
+        <span class="flex items-center gap-1.5"><span class="w-3 h-[2px] bg-emerald inline-block"></span>Mean reward</span>
+        <span class="flex items-center gap-1.5"><span class="w-3 h-[2px] bg-cyan inline-block"></span>Peak speedup</span>
+      </div>
+    </div>
+    <div class="relative flex-1 min-h-[260px]"><canvas id="chart" aria-label="Reward and speedup chart" role="img"></canvas>
+      <div id="chart-empty" class="absolute inset-0 grid place-items-center pointer-events-none"><span class="bg-card px-3 py-1.5 rounded-[6px] text-[13px] text-muted text-center">The curve appears as soon as the first step is scored.</span></div></div>
+    <div class="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-[12px] text-muted num" id="run-meta"></div>
+  </div>
+
+  <!-- Scoreboard -->
+  <div class="card lg:col-span-3 p-5 flex flex-col">
+    <h2 class="card-title">Held-out pass rate</h2>
+    <p class="card-note mb-4">Tasks the model never trains on.</p>
+    <div class="flex flex-col gap-4">
+      <div>
+        <div class="flex items-baseline justify-between"><span class="text-[13px] text-muted">Before training</span>
+          <span class="num text-[28px] font-medium leading-none" id="sb-before">--</span></div>
+        <div class="bar-track mt-2"><div class="bar-fill bg-[#3A4357]" id="sb-before-bar" style="width:0%"></div></div>
+      </div>
+      <div>
+        <div class="flex items-baseline justify-between"><span class="text-[13px] text-muted" id="sb-after-label">After training</span>
+          <span class="num text-[28px] font-medium leading-none text-emerald" id="sb-after">--</span></div>
+        <div class="bar-track mt-2"><div class="bar-fill bg-emerald" id="sb-after-bar" style="width:0%"></div></div>
+      </div>
+    </div>
+    <ul class="mt-5 flex flex-col gap-1.5 text-[12.5px]" id="sb-tasks"></ul>
+  </div>
+
+  <!-- Log -->
+  <div class="card lg:col-span-5 p-5 flex flex-col min-h-[260px]">
+    <div class="flex items-baseline justify-between mb-2">
+      <h2 class="card-title">Lab log</h2>
+      <span class="text-[12px] text-muted num" id="log-count"></span>
+    </div>
+    <pre id="log" class="num text-[11.5px] leading-[1.55] text-[#9AA3B2] flex-1 overflow-auto max-h-[300px] whitespace-pre-wrap break-words" aria-live="off">Waiting for a run.</pre>
+  </div>
+
+  <!-- Rollout inspector -->
+  <div class="card lg:col-span-12 p-5">
+    <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+      <div>
+        <h2 class="card-title" id="insp-title">Live rollout inspector</h2>
+        <p class="card-note" id="insp-note">Every candidate from the current step: one square per hidden test, the measured speedup, and the code it wrote.</p>
+      </div>
+      <div class="flex items-center gap-3 text-[12px] text-muted">
+        <span class="flex items-center gap-1.5"><span class="rung ok"></span>test passed</span>
+        <span class="flex items-center gap-1.5"><span class="rung bad"></span>test failed</span>
+      </div>
+    </div>
+    <div id="inspector" class="grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-4">
+      <div class="col-span-full rounded-[10px] border border-dashed border-line p-10 text-center text-[13px] text-faint">
+        Start a run to watch each candidate get tested and timed here.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ Arena -->
+<section id="view-arena" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-4" role="tabpanel">
+  <div class="card lg:col-span-12 p-5">
+    <div class="flex flex-col lg:flex-row lg:items-end gap-4">
+      <div class="flex-1">
+        <h1 class="text-[22px] font-semibold tracking-tight">Base model vs. Hypershock specialist</h1>
+        <p class="card-note mt-1">Both answer the same prompt; the base model is the same weights with the LoRA adapter switched off. Each answer is run against the hidden tests and timed in the sandbox.</p>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-3 lg:w-auto">
+        <label class="flex flex-col gap-1 text-[13px]"><span class="font-medium">Problem</span>
+          <select id="arena-task" class="h-10 px-3 text-[14px] min-w-[220px]"></select></label>
+        <label class="flex flex-col gap-1 text-[13px]"><span class="font-medium">Max new tokens</span>
+          <select id="arena-tokens" class="h-10 px-3 text-[14px] num"><option>256</option><option selected>512</option><option>1024</option></select></label>
+        <button id="arena-btn" class="btn-primary h-10 px-5 self-end text-[14px]">Benchmark Base vs. Hypershock</button>
+      </div>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-5">
+      <div>
+        <div class="text-[13px] font-medium mb-2" id="ref-label">Slow reference</div>
+        <pre class="code max-h-[260px]" id="arena-ref"></pre>
+        <textarea id="arena-code" class="hidden w-full h-[260px] p-3 num text-[12.5px]" spellcheck="false" aria-label="Your slow function"></textarea>
+      </div>
+      <div>
+        <div class="text-[13px] font-medium mb-2" id="desc-label">What it does</div>
+        <p class="text-[14px] text-[#C9D1DF] max-w-[70ch]" id="arena-desc"></p>
+        <textarea id="arena-inputs" class="hidden w-full h-[260px] p-3 num text-[12.5px]" spellcheck="false" aria-label="Test input generator"></textarea>
+      </div>
+    </div>
+    <p id="arena-msg" class="mt-4 text-[14px] min-h-[22px]" role="status"></p>
+  </div>
+  <div class="card lg:col-span-6 p-5" id="pane-base">
+    <h2 class="card-title">Base model</h2><p class="card-note">Same weights, LoRA adapter off</p>
+    <div class="mt-4 rounded-[10px] border border-dashed border-line p-8 text-center text-[13px] text-faint">Pick a problem and run the benchmark to see this model's code, test results and timing.</div>
+  </div>
+  <div class="card lg:col-span-6 p-5" id="pane-spec">
+    <h2 class="card-title">Hypershock specialist</h2><p class="card-note">LoRA adapter on</p>
+    <div class="mt-4 rounded-[10px] border border-dashed border-line p-8 text-center text-[13px] text-faint">Runs on the specialist you trained in Mission control, or the adapter saved in outputs/specialist_lora.</div>
+  </div>
+</section>
+
+<!-- ================================================================ Claude bridge -->
+<section id="view-bridge" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-4" role="tabpanel">
+  <article class="card lg:col-span-8 p-6 sm:p-8 min-h-[400px]">
+    <div id="md" class="md"><p class="text-faint">Loading the playbook.</p></div>
+  </article>
+  <aside class="lg:col-span-4 flex flex-col gap-4">
+    <div class="card p-5 flex flex-col gap-3">
+      <h2 class="card-title">Take it to Claude</h2>
+      <p class="card-note">Paste the playbook into a Claude Project's knowledge, or append it to a repository's CLAUDE.md.</p>
+      <button id="copy-btn" class="btn-primary h-11 text-[14px]" disabled>Copy for Claude Projects</button>
+      <a id="dl-btn" class="btn-ghost h-11 text-[14px] grid place-items-center pointer-events-none opacity-50" href="/api/export/download" aria-disabled="true">Download hypershock_pack.zip</a>
+      <p id="bridge-msg" class="text-[13px] text-muted min-h-[20px]" role="status"></p>
+    </div>
+    <div class="card p-5">
+      <h2 class="card-title mb-3">Last run</h2>
+      <dl class="grid grid-cols-2 gap-y-3 text-[13px]" id="bridge-stats"><dt class="text-muted col-span-2">No training run recorded yet.</dt></dl>
+    </div>
+    <div class="card p-5">
+      <h2 class="card-title mb-2">In the zip</h2>
+      <ul class="text-[13px] text-[#C9D1DF] flex flex-col gap-1.5">
+        <li><span class="num text-cyan">specialist_lora/</span> <span class="text-muted">the trained adapter</span></li>
+        <li><span class="num text-cyan">SPECIALIST_CLAUDE.md</span> <span class="text-muted">this playbook</span></li>
+        <li><span class="num text-cyan">training_metrics.json</span> <span class="text-muted">every step and eval</span></li>
+        <li><span class="num text-cyan">run_specialist_inference.py</span> <span class="text-muted">run the specialist locally</span></li>
+      </ul>
+    </div>
+  </aside>
+</section>
+</main>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const fmtX = (x) => (x == null ? "--" : (x >= 100 ? x.toFixed(0) : x.toFixed(1)) + "x");
+const fmtMs = (ms) => (ms == null ? "--" : ms >= 10 ? ms.toFixed(1) : ms >= 1 ? ms.toFixed(2) : ms.toFixed(3));
+const pct = (v) => (v == null ? "--" : Math.round(v * 100) + "%");
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  let body = null;
+  try { body = await res.json(); } catch { /* non-JSON */ }
+  if (!res.ok) throw new Error(body?.detail || `Request failed (${res.status})`);
+  return body;
+}
+
+/* ------------------------------------------------------------- state */
+const S = { config: null, choice: { model: null, domain: "Full Systems Curriculum", steps: 45, group_size: 4, lora_r: 16, export_pack: true },
+            status: "idle", es: null, steps: [], evals: [], logLines: [], totalSteps: null, markdown: null };
+
+/* ------------------------------------------------------------- views */
+function showView(name) {
+  $$(".nav-tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === name)));
+  ["mission", "arena", "bridge"].forEach((v) => $(`#view-${v}`).classList.toggle("hidden", v !== name));
+  if (name === "bridge") loadExport();
+  history.replaceState(null, "", `#${name}`);
+}
+$$(".nav-tab").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+
+/* ------------------------------------------------------------- setup controls */
+function choiceCard(group, value, title, note, checked) {
+  const b = document.createElement("button");
+  b.className = "choice px-3 py-2.5 flex items-start gap-3";
+  b.setAttribute("role", "radio");
+  b.setAttribute("aria-checked", String(checked));
+  b.dataset.v = value;
+  b.innerHTML = `<span class="choice-dot mt-[7px]"></span><span class="min-w-0"><span class="block text-[14px] font-medium">${esc(title)}</span><span class="block text-[12.5px] text-muted">${esc(note)}</span></span>`;
+  b.addEventListener("click", () => {
+    $$("[role=radio]", group).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+    S.choice[group.dataset.name] = value;
+  });
+  group.appendChild(b);
+}
+$$(".seg").forEach((seg) => $$("button", seg).forEach((b) => b.addEventListener("click", () => {
+  $$("button", seg).forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+  S.choice[seg.dataset.name] = Number(b.dataset.v);
+})));
+$("#pack-toggle").addEventListener("click", () => {
+  S.choice.export_pack = !S.choice.export_pack;
+  $("#pack-toggle").setAttribute("aria-checked", String(S.choice.export_pack));
+  $("#pack-toggle-knob").setAttribute("aria-checked", String(S.choice.export_pack));
+});
+
+async function loadConfig() {
+  const cfg = await api("/api/tasks");
+  S.config = cfg;
+  const mg = $("#model-choices"); mg.dataset.name = "model";
+  S.choice.model = cfg.default_model;
+  cfg.models.forEach((m) => choiceCard(mg, m.id, m.name, m.note, m.id === cfg.default_model));
+  const dg = $("#domain-choices"); dg.dataset.name = "domain";
+  cfg.domains.forEach((d) => choiceCard(dg, d.label, d.label, `${d.train} training tasks, ${d.eval} held out`, d.label === S.choice.domain));
+  const sel = $("#arena-task");
+  sel.innerHTML = cfg.eval.map((t) => `<option value="${esc(t.name)}">${esc(t.name)}</option>`).join("") +
+                  `<option value="__custom">Your own slow function</option>`;
+  $("#arena-code").value = cfg.custom_template.code;
+  $("#arena-inputs").value = cfg.custom_template.inputs;
+  sel.addEventListener("change", renderArenaTask);
+  renderArenaTask();
+}
+
+/* ------------------------------------------------------------- telemetry */
+async function pollStatus() {
+  try {
+    const s = await api("/api/status");
+    const prev = S.status;
+    S.status = s.status;
+    $("#status-text").textContent = s.status.toUpperCase();
+    $("#led-status").className = "led " + (s.status === "idle" ? "on" : "live");
+    const t = s.triton;
+    $("#triton-text").textContent = t.mode === "cuda" ? "ACTIVE" : t.mode === "interpreter" ? "INTERPRETER (CPU)" : "PYTORCH FALLBACK (CPU)";
+    $("#led-triton").className = "led " + (t.mode === "cuda" ? "on" : "warn");
+    if (s.gpu) {
+      $("#gpu-text").textContent = `${s.gpu.vram_used_gb.toFixed(2)} / ${s.gpu.vram_total_gb.toFixed(1)} GB`;
+      $("#gpu-bar").style.width = `${Math.min(100, (100 * s.gpu.vram_used_gb) / s.gpu.vram_total_gb)}%`;
+      $("#led-gpu").className = "led on";
+      $("#pill-gpu").title = s.gpu.name;
+      $("#device-line").textContent = s.gpu.name + (s.model ? `, ${s.model}` : "");
+    } else {
+      $("#gpu-text").textContent = "NONE (CPU)";
+      $("#led-gpu").className = "led warn";
+      $("#device-line").textContent = "CPU only: use the tiny test model" + (s.model ? `, ${s.model} loaded` : "");
+    }
+    if (s.status === "training" && !S.es) attachStream(0);
+    setRunning(s.status === "training");
+    $("#arena-btn").disabled = s.status !== "idle";
+    if (prev === "training" && s.status === "idle") loadExport();
+  } catch {
+    $("#status-text").textContent = "OFFLINE";
+    $("#led-status").className = "led";
+  }
+}
+
+/* ------------------------------------------------------------- training */
+function setRunning(running) {
+  $("#start-btn").disabled = running || S.status !== "idle" && !running;
+  $("#start-btn").textContent = running ? "Lab running" : "Initialize Offline Lab";
+  $("#stop-btn").classList.toggle("hidden", !running);
+}
+
+$("#start-btn").addEventListener("click", async () => {
+  $("#start-msg").textContent = "";
+  resetRun();
+  try {
+    await api("/api/train", { method: "POST", body: JSON.stringify(S.choice) });
+    S.status = "training"; setRunning(true);
+    attachStream(0);
+  } catch (e) { $("#start-msg").textContent = e.message; }
+});
+$("#stop-btn").addEventListener("click", async () => {
+  try { await api("/api/train/stop", { method: "POST" }); $("#stop-btn").disabled = true; $("#stop-btn").textContent = "Stopping after this step"; }
+  catch (e) { $("#start-msg").textContent = e.message; }
+});
+
+function resetRun() {
+  S.steps = []; S.evals = []; S.logLines = []; S.totalSteps = null;
+  chart.data.labels = []; chart.data.datasets.forEach((d) => (d.data = [])); chart.update();
+  $("#chart-empty").classList.remove("hidden");
+  $("#log").textContent = ""; $("#log-count").textContent = "";
+  $("#run-meta").innerHTML = "";
+  setScore(null, null);
+  $("#sb-tasks").innerHTML = "";
+  $("#stop-btn").disabled = false; $("#stop-btn").textContent = "Stop after this step";
+}
+
+function attachStream(since) {
+  if (S.es) S.es.close();
+  const es = new EventSource(`/api/train/stream?since=${since}`);
+  S.es = es;
+  const on = (type, fn) => es.addEventListener(type, (e) => fn(JSON.parse(e.data)));
+  on("log", (ev) => appendLog(ev.text));
+  on("started", (ev) => { S.totalSteps = ev.total_steps; renderMeta(); });
+  on("step", onStep);
+  on("eval", onEval);
+  on("done", (ev) => {
+    appendLog("Run complete.");
+    const s = ev.summary;
+    $("#start-msg").textContent = `Done: held-out pass rate ${pct(s.baseline_pass_rate)} to ${pct(s.final_pass_rate)}.` + (ev.pack ? " The Claude pack is ready." : "");
+    closeStream();
+  });
+  on("error", (ev) => { $("#start-msg").textContent = `Training stopped: ${ev.message}`; closeStream(); });
+  es.addEventListener("idle", closeStream);
+  es.onerror = () => { if (S.status !== "training") closeStream(); };
+}
+function closeStream() { if (S.es) { S.es.close(); S.es = null; } pollStatus(); }
+
+function appendLog(text) {
+  S.logLines.push(...String(text).split("\n"));
+  if (S.logLines.length > 600) S.logLines.splice(0, S.logLines.length - 600);
+  const el = $("#log");
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+  el.textContent = S.logLines.join("\n");
+  if (atBottom) el.scrollTop = el.scrollHeight;
+  $("#log-count").textContent = `${S.logLines.length} lines`;
+}
+
+function renderMeta() {
+  const last = S.steps[S.steps.length - 1];
+  const items = [];
+  if (S.totalSteps) items.push(`step ${last ? last.row.step : 0} of ${S.totalSteps}`);
+  if (last) {
+    items.push(`epoch ${last.row.epoch}`);
+    if (last.row.lr) items.push(`lr ${last.row.lr.toExponential(1)}`);
+    const kl = [...S.steps].reverse().find((s) => s.row.kl != null);
+    if (kl) items.push(`KL ${kl.row.kl.toFixed(4)}`);
+    if (last.row.peak_vram_mb) items.push(`peak VRAM ${(last.row.peak_vram_mb / 1024).toFixed(2)} GB`);
+    items.push(`${last.row.gen_tokens_per_sec.toFixed(0)} tokens/s`);
+    const skipped = S.steps.filter((s) => s.row.skipped).length;
+    items.push(`${skipped} skipped group${skipped === 1 ? "" : "s"}`);
+  }
+  $("#run-meta").innerHTML = items.map((i) => `<span>${esc(i)}</span>`).join("");
+}
+
+function onStep(ev) {
+  S.steps.push(ev);
+  const r = ev.row;
+  chart.data.labels.push(r.step);
+  chart.data.datasets[0].data.push(r.mean_reward);
+  chart.data.datasets[1].data.push(r.best_speedup ?? null);
+  chart.update(reduceMotion ? "none" : undefined);
+  $("#chart-empty").classList.add("hidden");
+  renderMeta();
+  renderInspector(ev);
+}
+
+function onEval(ev) {
+  S.evals.push(ev);
+  const base = S.evals.find((e) => e.phase === "baseline_eval");
+  const latest = S.evals[S.evals.length - 1];
+  const after = latest && latest.phase !== "baseline_eval" ? latest : null;
+  $("#sb-after-label").textContent = !after ? "After training" : after.phase === "final_eval" ? "After training" : `After step ${after.step}`;
+  setScore(base?.pass_rate, after?.pass_rate);
+  const baseTasks = Object.fromEntries((base?.tasks || []).map((t) => [t.task, t]));
+  const rows = (after || base).tasks.map((t) => {
+    const b = baseTasks[t.task];
+    const dot = (x) => x == null ? `<span class="w-2 h-2 rounded-full bg-[#232A3A] inline-block"></span>` :
+      `<span class="w-2 h-2 rounded-full inline-block ${x.passed ? "bg-emerald" : x.tests_passed ? "bg-amber" : "bg-rose"}" title="${x.tests_passed}/${x.tests_total} tests"></span>`;
+    return `<li class="flex items-center gap-2"><span class="num text-[#C9D1DF] truncate flex-1">${esc(t.task)}</span>${dot(b)}${after ? dot(t) : ""}
+            <span class="num text-muted w-12 text-right">${after && t.speedup ? fmtX(t.speedup) : ""}</span></li>`;
+  });
+  $("#sb-tasks").innerHTML = rows.join("");
+}
+
+function setScore(before, after) {
+  $("#sb-before").textContent = pct(before);
+  $("#sb-after").textContent = pct(after);
+  $("#sb-before-bar").style.width = `${(before ?? 0) * 100}%`;
+  $("#sb-after-bar").style.width = `${(after ?? 0) * 100}%`;
+}
+
+/* ------------------------------------------------------------- candidate rendering */
+function verdict(c) {
+  if (c.timed_out) return ["Timed out", "chip-fail"];
+  if (c.security_violation) return ["Blocked by sandbox", "chip-fail"];
+  if (c.no_code_block) return ["No code block", "chip-muted"];
+  if (c.passed) return ["All tests pass", "chip-pass"];
+  if (c.tests_passed) return [`${c.tests_passed} of ${c.tests_total} tests`, "chip-part"];
+  return ["Failed", "chip-fail"];
+}
+function ladder(tests, total, animate) {
+  const items = tests && tests.length ? tests : Array.from({ length: total || 0 }, () => null);
+  if (!items.length) return `<div class="text-[12px] text-faint">Not run</div>`;
+  return `<div class="ladder">${items.map((t, i) => {
+    const cls = t == null ? "" : t.ok ? "ok" : "bad";
+    const tip = t == null ? "not run" : `${t.input}${t.ok ? ": passed" : ": " + (t.error || "failed")}`;
+    return `<span class="rung ${cls} ${animate && t ? "fill" : ""}" style="${animate ? `animation-delay:${i * 45}ms` : ""}" title="${esc(tip)}"></span>`;
+  }).join("")}</div>`;
+}
+function codeBlock(code, otherLines, maxH) {
+  const lines = String(code || "").replace(/\s+$/, "").split("\n");
+  const html = lines.map((ln) => {
+    const unique = otherLines && ln.trim() && !otherLines.has(ln.trim());
+    return `<span class="ln${unique ? " ln-unique" : ""}">${esc(ln) || " "}</span>`;
+  }).join("");
+  return `<pre class="code ${maxH}">${html}</pre>`;
+}
+
+function renderInspector(ev) {
+  const r = ev.row;
+  $("#insp-title").textContent = `Step ${r.step}${S.totalSteps ? " of " + S.totalSteps : ""}: ${r.task}`;
+  $("#insp-note").textContent = r.skipped ? "All candidates scored the same, so this group carries no learning signal and was skipped."
+    : r.optimizer_step ? "This step completed a batch: the policy was updated 3 times on it." : "Scored and buffered for the next policy update.";
+  const g = ev.completions.length;
+  const box = $("#inspector");
+  box.className = `grid gap-4 grid-cols-1 md:grid-cols-2 ${g >= 6 ? "xl:grid-cols-3 2xl:grid-cols-6" : "xl:grid-cols-4"}`;
+  const bestReward = Math.max(...ev.completions.map((c) => c.reward));
+  box.innerHTML = ev.completions.map((c, i) => {
+    const [label, cls] = verdict(c);
+    const best = c.reward === bestReward && bestReward > 0;
+    const adv = c.advantage == null || r.skipped ? "" : `<span class="num text-[12px] ${c.advantage >= 0 ? "text-emerald" : "text-rose"}">A ${c.advantage >= 0 ? "+" : ""}${c.advantage.toFixed(2)}</span>`;
+    return `<div class="rounded-[12px] border ${best ? "border-cyan/40" : "border-line"} bg-[#0A0E16] p-4 flex flex-col gap-3 min-w-0">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[13px] font-medium">Candidate ${i + 1}</span>
+        <span class="flex items-center gap-2">${adv}<span class="num text-[12px] text-muted">reward ${c.reward.toFixed(2)}</span></span>
+      </div>
+      <div class="flex items-end justify-between gap-3">
+        <div>
+          <div class="num text-[34px] leading-none font-medium ${c.speedup ? "text-cyan" : "text-faint"}">${c.speedup ? fmtX(c.speedup) : "--"}</div>
+          <div class="num text-[12px] text-muted mt-1.5">${c.median_ms != null ? `${fmtMs(c.baseline_ms)} ms to ${fmtMs(c.median_ms)} ms` : "not timed"}</div>
+        </div>
+        <span class="chip ${cls}">${esc(label)}</span>
+      </div>
+      ${ladder(c.test_results, c.tests_total, !reduceMotion)}
+      ${!c.passed && c.error ? `<div class="text-[12px] text-[#FB7185] num break-words">${esc(c.error).slice(0, 180)}</div>` : ""}
+      ${codeBlock(c.code, null, "max-h-[260px]")}
+    </div>`;
+  }).join("");
+}
+
+/* ------------------------------------------------------------- chart */
+Chart.defaults.font.family = "Inter, system-ui, sans-serif";
+Chart.defaults.color = "#7D8597";
+const chart = new Chart($("#chart"), {
+  type: "line",
+  data: { labels: [], datasets: [
+    { label: "Mean reward", data: [], borderColor: "#10B981", backgroundColor: "rgba(16,185,129,.12)", fill: true,
+      tension: .3, pointRadius: 2.5, pointHoverRadius: 5, borderWidth: 2, yAxisID: "y" },
+    { label: "Peak speedup", data: [], borderColor: "#00F5D4", backgroundColor: "#00F5D4", tension: .3, spanGaps: true,
+      pointRadius: 3, pointHoverRadius: 6, borderWidth: 2, borderDash: [], yAxisID: "y1" },
+  ] },
+  options: {
+    responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+    animation: reduceMotion ? false : { duration: 450 },
+    plugins: { legend: { display: false },
+      tooltip: { backgroundColor: "#141A27", borderColor: "rgba(255,255,255,.1)", borderWidth: 1, titleColor: "#E6EAF2",
+                 bodyFont: { family: "JetBrains Mono" }, padding: 10,
+                 callbacks: { title: (it) => `Step ${it[0].label}`,
+                              label: (it) => it.datasetIndex === 0 ? ` mean reward ${it.parsed.y.toFixed(2)}` : ` peak speedup ${fmtX(it.parsed.y)}` } } },
+    scales: {
+      x: { grid: { color: "rgba(255,255,255,.04)" }, ticks: { font: { family: "JetBrains Mono", size: 11 } }, title: { display: true, text: "step" } },
+      y: { min: 0, max: 3, grid: { color: "rgba(255,255,255,.05)" }, ticks: { font: { family: "JetBrains Mono", size: 11 } },
+           title: { display: true, text: "reward (0 to 3)" } },
+      y1: { type: "logarithmic", position: "right", min: 1, grid: { display: false },
+            ticks: { font: { family: "JetBrains Mono", size: 11 }, color: "#00F5D4", callback: (v) => [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].includes(v) ? v + "x" : "" },
+            title: { display: true, text: "speedup", color: "#00F5D4" } },
+    },
+  },
+});
+
+/* ------------------------------------------------------------- arena */
+function renderArenaTask() {
+  const v = $("#arena-task").value;
+  const custom = v === "__custom";
+  $("#arena-ref").classList.toggle("hidden", custom);
+  $("#arena-code").classList.toggle("hidden", !custom);
+  $("#arena-desc").classList.toggle("hidden", custom);
+  $("#arena-inputs").classList.toggle("hidden", !custom);
+  $("#ref-label").textContent = custom ? "Your slow function" : "Slow reference";
+  $("#desc-label").textContent = custom ? "Hidden tests: make_tests() returns argument tuples, make_bench() one tuple for timing" : "What it does";
+  if (!custom) {
+    const t = S.config.eval.find((x) => x.name === v);
+    $("#arena-ref").innerHTML = codeBlock(t.reference, null, "").replace(/^<pre class="code ">|<\/pre>$/g, "");
+    $("#arena-desc").textContent = t.description;
+  }
+}
+
+function arenaPane(title, sub, c, otherCode, ref) {
+  const [label, cls] = verdict(c);
+  const other = new Set(String(otherCode || "").split("\n").map((l) => l.trim()).filter(Boolean));
+  return `<div class="flex items-start justify-between gap-3 mb-4">
+      <div><h2 class="card-title">${esc(title)}</h2><p class="card-note">${esc(sub)}</p></div>
+      <span class="chip ${cls}">${esc(label)}</span></div>
+    <div class="grid grid-cols-3 gap-3 mb-4">
+      <div class="rounded-[10px] bg-[#0A0E16] border border-line p-3"><div class="text-[12px] text-muted">Tests</div>
+        <div class="num text-[20px] mt-1">${c.tests_passed}<span class="text-muted">/${c.tests_total}</span></div></div>
+      <div class="rounded-[10px] bg-[#0A0E16] border border-line p-3"><div class="text-[12px] text-muted">Median runtime</div>
+        <div class="num text-[20px] mt-1">${c.median_ms != null ? fmtMs(c.median_ms) + '<span class="text-muted text-[13px]"> ms</span>' : '<span class="text-faint">--</span>'}</div></div>
+      <div class="rounded-[10px] bg-[#0A0E16] border border-line p-3"><div class="text-[12px] text-muted">vs. reference ${ref ? fmtMs(ref) + " ms" : ""}</div>
+        <div class="num text-[20px] mt-1 ${c.speedup ? "text-cyan" : "text-faint"}">${c.speedup ? fmtX(c.speedup) + '<span class="text-muted text-[13px]"> faster</span>' : "--"}</div></div>
+    </div>
+    <div class="mb-3">${ladder(c.test_results, c.tests_total, !reduceMotion)}</div>
+    ${!c.passed && c.error ? `<p class="text-[12.5px] text-[#FB7185] num mb-3 break-words">${esc(c.error)}</p>` : ""}
+    ${codeBlock(c.code, other, "max-h-[520px]")}
+    <p class="text-[12px] text-faint mt-2">Highlighted lines don't appear in the other answer.</p>`;
+}
+
+$("#arena-btn").addEventListener("click", async () => {
+  const v = $("#arena-task").value;
+  const body = v === "__custom" ? { code: $("#arena-code").value, inputs: $("#arena-inputs").value } : { task: v };
+  body.max_new_tokens = Number($("#arena-tokens").value);
+  const btn = $("#arena-btn"); btn.disabled = true; btn.textContent = "Generating and benchmarking";
+  $("#arena-msg").textContent = "Both models are writing code; each answer then runs against the hidden tests in the sandbox.";
+  $("#arena-msg").className = "mt-4 text-[14px] min-h-[22px] text-muted";
+  try {
+    const r = await api("/api/arena", { method: "POST", body: JSON.stringify(body) });
+    $("#pane-base").innerHTML = arenaPane("Base model", "Same weights, LoRA adapter off", r.base, r.specialist.code, r.reference_ms);
+    $("#pane-spec").innerHTML = arenaPane("Hypershock specialist", r.adapter_trained ? "LoRA adapter on" : "No adapter trained yet: identical to the base model",
+                                          r.specialist, r.base.code, r.reference_ms);
+    const b = r.base, s = r.specialist;
+    let line;
+    if (s.passed && b.passed) line = `Both pass. Specialist: ${fmtX(s.speedup)} faster than the reference; base model: ${fmtX(b.speedup)}.`;
+    else if (s.passed) line = `Only the specialist passes every test, running ${fmtX(s.speedup)} faster than the reference. The base model passed ${b.tests_passed} of ${b.tests_total}.`;
+    else if (b.passed) line = `Only the base model passes every test (${fmtX(b.speedup)}). The specialist passed ${s.tests_passed} of ${s.tests_total}.`;
+    else line = `Neither answer passes every test: specialist ${s.tests_passed} of ${s.tests_total}, base model ${b.tests_passed} of ${b.tests_total}.`;
+    $("#arena-msg").textContent = `${line} Generation took ${r.generation_seconds}s.`;
+    $("#arena-msg").className = "mt-4 text-[14px] min-h-[22px] text-ink";
+  } catch (e) {
+    $("#arena-msg").textContent = e.message;
+    $("#arena-msg").className = "mt-4 text-[14px] min-h-[22px] text-[#FB7185]";
+  } finally {
+    btn.disabled = S.status !== "idle"; btn.textContent = "Benchmark Base vs. Hypershock";
+  }
+});
+
+/* ------------------------------------------------------------- bridge */
+async function loadExport() {
+  try {
+    const r = await api("/api/export");
+    S.markdown = r.markdown;
+    $("#md").innerHTML = r.markdown ? DOMPurify.sanitize(marked.parse(r.markdown))
+      : `<h1>No playbook yet</h1><p>Train a specialist with <em>Generate Claude specialist pack</em> switched on. The playbook appears here when the run ends.</p>`;
+    $("#copy-btn").disabled = !r.markdown;
+    const dl = $("#dl-btn");
+    dl.classList.toggle("pointer-events-none", !r.has_zip); dl.classList.toggle("opacity-50", !r.has_zip);
+    dl.setAttribute("aria-disabled", String(!r.has_zip));
+    dl.textContent = r.has_zip ? `Download hypershock_pack.zip (${(r.zip_bytes / 1024 / 1024).toFixed(1)} MB)` : "Download hypershock_pack.zip";
+    const s = r.summary;
+    if (s) {
+      const rows = [["Held-out pass rate", `${pct(s.baseline_pass_rate)} to ${pct(s.final_pass_rate)}`],
+                    ["Mean held-out reward", `${s.baseline_mean_reward.toFixed(2)} to ${s.final_mean_reward.toFixed(2)}`],
+                    ["Best training speedup", fmtX(s.best_train_speedup)],
+                    ["Optimizer updates", String(s.optimizer_steps)],
+                    ["Skipped groups", String(s.skipped_groups)],
+                    ["Peak VRAM", s.peak_vram_mb ? (s.peak_vram_mb / 1024).toFixed(2) + " GB" : "CPU run"]];
+      $("#bridge-stats").innerHTML = rows.map(([k, v]) => `<dt class="text-muted">${esc(k)}</dt><dd class="num text-right">${esc(v)}</dd>`).join("");
+    }
+  } catch (e) { $("#bridge-msg").textContent = e.message; }
+}
+$("#copy-btn").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(S.markdown); $("#bridge-msg").textContent = "Copied. Paste it into your Claude Project's knowledge."; }
+  catch { $("#bridge-msg").textContent = "The browser blocked clipboard access. Select the playbook text and copy it manually."; }
+});
+
+/* ------------------------------------------------------------- boot */
+(async function boot() {
+  try { await loadConfig(); } catch (e) { $("#start-msg").textContent = `Couldn't reach the lab server: ${e.message}`; }
+  await pollStatus();
+  setInterval(pollStatus, 2500);
+  const v = location.hash.slice(1);
+  showView(["mission", "arena", "bridge"].includes(v) ? v : "mission");
+})();
+</script>
+</body>
+</html>

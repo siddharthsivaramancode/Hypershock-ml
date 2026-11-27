@@ -1,12 +1,12 @@
-"""Source of the standalone `test_specialist.py` shipped inside hypershock_pack.zip."""
+"""Source of the standalone `run_specialist_inference.py` shipped inside hypershock_pack.zip."""
 
-TEST_SPECIALIST_SOURCE = r'''"""Run the Hypershock specialist (base model + LoRA adapter from this pack).
+INFERENCE_SCRIPT_SOURCE = r'''"""Run the Hypershock specialist (base model + LoRA adapter from this pack).
 
   pip install torch transformers peft
-  python test_specialist.py                         # optimize the built-in example
-  python test_specialist.py --file my_slow_code.py  # optimize your own function
-  python test_specialist.py --compare               # also show the base model's answer
-  python test_specialist.py --task conv1d_valid     # curriculum task + sandbox check (needs `pip install hypershock`)
+  python run_specialist_inference.py                         # optimize the built-in example
+  python run_specialist_inference.py --file my_slow_code.py  # optimize your own function
+  python run_specialist_inference.py --compare               # also show the base model's answer
+  python run_specialist_inference.py --task conv1d_valid     # curriculum task + sandbox check (needs `pip install hypershock`)
 """
 
 import argparse

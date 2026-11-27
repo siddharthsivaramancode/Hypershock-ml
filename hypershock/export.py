@@ -149,11 +149,28 @@ def analyze(trajectories: List[dict]) -> dict:
             failure_examples[cat].append(t)
     runtime_types = Counter(_error_type(t.get("error")) for t in failed if classify_failure(t) == "runtime_error")
 
+    # Edge cases: individual hidden tests that broke otherwise-running candidates.
+    edge_counts: Counter = Counter()
+    edge_msgs: Dict[tuple, str] = {}
+    edge_solved: Counter = Counter()
+    for t in executed:
+        for tr in t.get("test_results") or []:
+            key = (t["task"], tr.get("input", "?"))
+            if tr.get("ok"):
+                edge_solved[key] += 1
+            else:
+                edge_counts[key] += 1
+                edge_msgs.setdefault(key, tr.get("error") or "failed")
+    edge_cases = [
+        {"task": task, "input": inp, "failures": n, "passes": edge_solved[(task, inp)], "error": edge_msgs[(task, inp)]}
+        for (task, inp), n in edge_counts.most_common(12)
+    ]
+
     return {
         "n_total": len(executed), "n_verified": len(verified), "n_failed": len(failed),
         "best": best, "pattern_stats": pattern_stats,
         "failure_counts": failure_counts, "failure_examples": failure_examples,
-        "runtime_types": runtime_types,
+        "runtime_types": runtime_types, "edge_cases": edge_cases,
     }
 
 
@@ -269,6 +286,22 @@ def export_claude_specialist_pack(
         w("```")
         w("")
 
+    # ---- Edge cases ---------------------------------------------------------
+    w("## Edge-case rules discovered offline")
+    w("")
+    if a["edge_cases"]:
+        w("These hidden tests broke candidate solutions most often. Check each one explicitly before answering.")
+        w("")
+        w("| task | input that broke it | times failed | times passed | what went wrong |")
+        w("|---|---|---|---|---|")
+        for e in a["edge_cases"]:
+            msg = e["error"].replace("|", "\\|").replace("\n", " ")[:80]
+            w(f"| `{e['task']}` | `{e['input']}` | {e['failures']} | {e['passes']} | {msg} |")
+        w("")
+    else:
+        w("_No candidate got far enough to fail an individual hidden test yet._")
+        w("")
+
     # ---- Failure modes ----------------------------------------------------
     w("## Anti-patterns and failure modes (reward 0.0)")
     w("")
@@ -303,16 +336,17 @@ def export_claude_specialist_pack(
     return output_path
 
 
-PACK_FILES = ("SPECIALIST_CLAUDE.md", "training_metrics.json", "test_specialist.py")
+INFERENCE_SCRIPT = "run_specialist_inference.py"
+PACK_FILES = ("SPECIALIST_CLAUDE.md", "training_metrics.json", INFERENCE_SCRIPT)
 
 
 def build_hypershock_pack(output_dir: str = "outputs", zip_name: str = "hypershock_pack.zip") -> str:
-    """Bundle specialist_lora/, SPECIALIST_CLAUDE.md, training_metrics.json and a runnable
-    test_specialist.py into <output_dir>/hypershock_pack.zip. Returns the zip path."""
-    from hypershock.specialist_script import TEST_SPECIALIST_SOURCE
+    """Bundle specialist_lora/, SPECIALIST_CLAUDE.md, training_metrics.json and the standalone
+    run_specialist_inference.py into <output_dir>/hypershock_pack.zip. Returns the zip path."""
+    from hypershock.specialist_script import INFERENCE_SCRIPT_SOURCE
 
-    with open(os.path.join(output_dir, "test_specialist.py"), "w", encoding="utf-8") as f:
-        f.write(TEST_SPECIALIST_SOURCE)
+    with open(os.path.join(output_dir, INFERENCE_SCRIPT), "w", encoding="utf-8") as f:
+        f.write(INFERENCE_SCRIPT_SOURCE)
     adapter_dir = os.path.join(output_dir, "specialist_lora")
     missing = [p for p in PACK_FILES + ("specialist_lora",) if not os.path.exists(os.path.join(output_dir, p))]
     if missing:

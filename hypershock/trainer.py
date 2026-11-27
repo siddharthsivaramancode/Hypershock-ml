@@ -15,7 +15,8 @@ One rollout step = one curriculum task (the curriculum is cycled for `epochs` pa
      policy gradient). Later inner updates move pi_theta away from pi_old, so the
      clip actually bounds each batch's total policy change: that is what makes
      reusing a batch 3x safe and is where the extra sample efficiency comes from.
-LR follows a cosine decay from `learning_rate` to `min_lr_ratio * learning_rate`.
+LR: linear warmup over the first `warmup_ratio` of updates, then cosine decay from
+`learning_rate` to `min_lr_ratio * learning_rate`.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ class GRPOConfig:
     max_new_tokens: int = 512
     eval_max_new_tokens: Optional[int] = None   # defaults to max_new_tokens
     learning_rate: float = 1e-4
+    warmup_ratio: float = 0.1          # fraction of optimizer updates spent warming up linearly
     min_lr_ratio: float = 0.1          # cosine floor
     beta: float = 0.01
     clip_eps: float = 0.2
@@ -90,11 +92,15 @@ def extract_code(text: str, entry_point: str) -> Optional[str]:
     return None
 
 
-def cosine_lr_lambda(total_updates: int, min_ratio: float) -> Callable[[int], float]:
+def cosine_lr_lambda(total_updates: int, min_ratio: float, warmup_updates: int = 0) -> Callable[[int], float]:
+    """LR multiplier: linear warmup 1/(w)..1 over `warmup_updates`, then cosine 1 -> min_ratio."""
     total = max(1, total_updates)
+    warm = max(0, min(warmup_updates, total - 1))
 
     def fn(update: int) -> float:
-        progress = min(1.0, update / total)
+        if update < warm:
+            return (update + 1) / (warm + 1)
+        progress = min(1.0, (update - warm) / max(1, total - warm))
         return min_ratio + (1.0 - min_ratio) * 0.5 * (1.0 + math.cos(math.pi * progress))
 
     return fn
@@ -131,9 +137,12 @@ class HypershockGRPOTrainer:
         self.optimizer = torch.optim.AdamW(self.params, lr=self.cfg.learning_rate)
         # Upper bound on optimizer updates (skipped groups only make the real count smaller).
         n_batches = math.ceil(self.total_steps / self.cfg.grad_accum_steps)
+        total_updates = n_batches * self.cfg.num_ppo_epochs
         self.scheduler = torch.optim.lr_scheduler.LambdaLR(
-            self.optimizer, cosine_lr_lambda(n_batches * self.cfg.num_ppo_epochs, self.cfg.min_lr_ratio)
+            self.optimizer,
+            cosine_lr_lambda(total_updates, self.cfg.min_lr_ratio, round(self.cfg.warmup_ratio * total_updates)),
         )
+        self._stop = False
         base_fp16 = any(p.dtype == torch.float16 for p in model.parameters())
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.device.type == "cuda" and base_fp16)
 
@@ -144,6 +153,8 @@ class HypershockGRPOTrainer:
         self.metrics_path = os.path.join(self.cfg.output_dir, "training_metrics.json")
         self.trajectories_path = os.path.join(self.cfg.output_dir, "trajectories.jsonl")
         self.adapter_dir = os.path.join(self.cfg.output_dir, "specialist_lora")
+        self.traces_path = os.path.join(self.cfg.output_dir, "rollout_traces.json")
+        self.traces: Dict = {"steps": []}
         open(self.trajectories_path, "w").close()
         self.metrics: Dict = {
             "config": asdict(self.cfg),
@@ -185,6 +196,16 @@ class HypershockGRPOTrainer:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.metrics, f, indent=2)
         os.replace(tmp, self.metrics_path)
+
+    def request_stop(self):
+        """Finish the current step, then skip to the final evaluation and save."""
+        self._stop = True
+
+    def _save_traces(self):
+        tmp = self.traces_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.traces, f, indent=1)
+        os.replace(tmp, self.traces_path)
 
     def _record(self, rec: dict):
         with open(self.trajectories_path, "a", encoding="utf-8") as f:
@@ -240,6 +261,7 @@ class HypershockGRPOTrainer:
                 "task": task.name, "reward": ev["reward"], "passed": res.passed, "speedup": ev["speedup"],
                 "tests_passed": res.tests_passed, "tests_total": res.tests_total,
                 "median_ms": res.median_ms, "baseline_ms": ev["baseline_ms"], "error": res.error,
+                "test_results": res.test_results,
             }
             per_task.append(row)
             self._record({"phase": phase, "step": step, "split": task.split, "completion": texts[0],
@@ -424,11 +446,18 @@ class HypershockGRPOTrainer:
                 rec = {"phase": "train", "step": step, "epoch": epoch, "task": task.name, "split": task.split,
                        "completion": text, "code": code, "reward": ev["reward"], "advantage": adv,
                        "passed": res.passed, "speedup": ev["speedup"], "tests_passed": res.tests_passed,
-                       "tests_total": res.tests_total, "median_ms": res.median_ms,
+                       "tests_total": res.tests_total, "test_results": res.test_results,
+                       "median_ms": res.median_ms, "min_ms": res.min_ms, "peak_ms": res.peak_ms,
                        "baseline_ms": ev["baseline_ms"], "error": res.error,
                        "security_violation": res.security_violation, "timed_out": res.timed_out}
                 self._record(rec)
                 completions.append(rec)
+            self.traces["steps"].append({
+                "step": step, "epoch": epoch, "task": task.name,
+                "candidates": [{"index": i, **{k: v for k, v in c.items() if k not in ("phase", "split", "step", "epoch", "task")}}
+                               for i, c in enumerate(completions)],
+            })
+            self._save_traces()
 
             speedups = [ev["speedup"] for _, _, ev in ro["evals"] if ev["speedup"]]
             row = {
@@ -457,14 +486,19 @@ class HypershockGRPOTrainer:
             self.log(_format_step(row, T, update))
             self.callback({"type": "step", "row": row, "completions": completions, "update": update})
 
+            if self._stop:
+                self.log(f"Stop requested: ending training after step {step}")
+                break
             if cfg.eval_every and step % cfg.eval_every == 0 and step != T:
                 self.log(f"Held-out evaluation after step {step}")
                 mid = self.evaluate(self.eval_tasks, "mid_eval", step=step)
                 self.log(f"  pass_rate={mid['pass_rate']:.2f} mean_reward={mid['mean_reward']:.3f}")
                 self._save_metrics()
 
+        if buffer:
+            self.metrics["updates"].append({"step": len(self.metrics["steps"]), **self.ppo_update(buffer)})
         self.log(f"Post-training evaluation on the same {len(self.eval_tasks)} held-out tasks")
-        f = self.evaluate(self.eval_tasks, "final_eval", step=T)
+        f = self.evaluate(self.eval_tasks, "final_eval", step=len(self.metrics["steps"]))
         self.metrics["final_eval"] = f
         steps = self.metrics["steps"]
         self.metrics["summary"] = {
@@ -476,6 +510,8 @@ class HypershockGRPOTrainer:
             "optimizer_steps": sum(len(u["epochs"]) for u in self.metrics["updates"]),
             "ppo_batches": len(self.metrics["updates"]),
             "skipped_groups": sum(1 for s in steps if s["skipped"]),
+            "steps_completed": len(steps),
+            "stopped_early": len(steps) < T,
             "best_train_speedup": max((s["best_speedup"] or 0.0) for s in steps) or None,
             "peak_vram_mb": max((s["peak_vram_mb"] or 0.0) for s in steps) or None,
         }
