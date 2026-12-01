@@ -2,6 +2,8 @@
 
 **Offline AI specialization and fast fine-tuning with custom Triton kernels, LoRA and GRPO.**
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/siddharthsivaramancode/Hypershock-ml/blob/main/notebooks/Hypershock_Colab.ipynb)
+
 Hypershock takes an open-weights coding model (`Qwen/Qwen2.5-Coder-1.5B-Instruct`), speeds it up with
 hand-written Triton GPU kernels, and lets it **teach itself** a narrow skill (High-Performance Python &
 NumPy optimization) inside a locked-down, no-internet "lab". The model writes code, the lab runs it,
@@ -83,7 +85,15 @@ source of extra sample efficiency.
 
 ## Setup
 
-### Option A: Google Colab / Linux with an NVIDIA GPU (recommended)
+### Quickest: the ready-made Colab notebook (no NVIDIA GPU needed on your computer)
+
+Click the **Open in Colab** badge above (or open `notebooks/Hypershock_Colab.ipynb` in Colab), set
+**Runtime > Change runtime type > T4 GPU**, and run the cells top to bottom. The notebook checks the GPU, installs
+Hypershock, lets you train with the web dashboard or a single command, shows the before/after results, and
+downloads `hypershock_pack.zip` (or saves everything to Google Drive). You then run the specialist on your own
+computer with `run_specialist_inference.py` from the pack; that works on CPU, just more slowly.
+
+### Option A: Google Colab / Linux with an NVIDIA GPU, by hand
 
 1. In Colab: **Runtime -> Change runtime type -> T4 GPU**.
 2. Install:
